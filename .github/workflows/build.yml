@@ -71,6 +71,27 @@ jobs:
       - name: Build Release APK (unsigned)
         run: gradle assembleRelease
 
+      - name: Sign Release APK with debug key
+        run: |
+          # 自用省事方案：复用 assembleDebug 自动生成的 debug keystore 给 release 签名，
+          # 让 release 包可直接安装（此前未签名，安装时报 Package info is null）。
+          # 注意：debug 密钥是公开调试密钥，仅适合自用，不适合对外分发。
+          KS="$HOME/.android/debug.keystore"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          IN="app/build/outputs/apk/release/app-release-unsigned.apk"
+          OUT="app/build/outputs/apk/release/app-release.apk"
+          test -f "$KS"
+          "$APKSIGNER" sign \
+            --ks "$KS" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out "$OUT" \
+            "$IN"
+          "$APKSIGNER" verify --verbose "$OUT"
+          # 删掉未签名包，避免 artifact / Release 的 *.apk 通配把未签名版也带出去被误装
+          rm -f "$IN"
+
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -104,7 +125,7 @@ jobs:
           sftp-port: ${{ secrets.SFTP_PORT }}
           sftp-username: ${{ secrets.SFTP_USERNAME }}
           sftp-password: ${{ secrets.SFTP_PASSWORD }}
-          source-path: app/build/outputs/apk/release/app-release-unsigned.apk
+          source-path: app/build/outputs/apk/release/app-release.apk
           remote-path: /home/github/apps/OpenList-Android/app-release-${{ github.run_number }}.apk
 
       - name: Create Release (on main push, tag only)
