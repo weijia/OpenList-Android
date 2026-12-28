@@ -73,14 +73,23 @@ jobs:
 
       - name: Sign Release APK with debug key
         run: |
-          # 自用省事方案：复用 assembleDebug 自动生成的 debug keystore 给 release 签名，
-          # 让 release 包可直接安装（此前未签名，安装时报 Package info is null）。
+          # 自用省事方案：用 debug keystore 给 release 签名（此前未签名，安装报 Package info is null）。
           # 注意：debug 密钥是公开调试密钥，仅适合自用，不适合对外分发。
           KS="$HOME/.android/debug.keystore"
-          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           IN="app/build/outputs/apk/release/app-release-unsigned.apk"
           OUT="app/build/outputs/apk/release/app-release.apk"
-          test -f "$KS"
+          # 自动定位 apksigner，不写死 build-tools 版本
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -1)
+          echo "ANDROID_HOME=$ANDROID_HOME  apksigner=$APKSIGNER"
+          # 没有 debug keystore 就用 keytool 现生成一个（标准 debug 参数），不依赖 assembleDebug 自动生成
+          if [ ! -f "$KS" ]; then
+            echo "debug.keystore 不存在，用 keytool 生成..."
+            mkdir -p "$(dirname "$KS")"
+            keytool -genkeypair -v -keystore "$KS" -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          ls -la "$KS"
           "$APKSIGNER" sign \
             --ks "$KS" \
             --ks-key-alias androiddebugkey \
