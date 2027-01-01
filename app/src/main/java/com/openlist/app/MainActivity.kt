@@ -89,11 +89,84 @@ private const val DEFAULT_URL = "http://127.0.0.1:5244/zb/"
 // 直接回显会让地址栏变成一长串乱码，所以只显示去掉 fragment 的部分。
 private fun stripFragment(url: String): String = url.substringBefore('#')
 
+// WebView 和手机浏览器的两处关键差异：
+// 1) html/body 默认没有高度，height:100% 这条链会断掉；
+// 2) 100vh / 100dvh 会被算成 0（innerHeight 正常），而 hope-ui 的抽屉、弹窗整层
+//    高度都写死 100vh —— 遮罩塌成 0，抽屉内容区（flex:1 + overflow:auto）被裁成
+//    0 高，只剩一个标题条。首页工具栏里的「本地设置」就是这种情况。
+// 因此把真实视口高度写进 CSS 变量 --ol-vh，弹层按变量取高；样式挂在 <style> 上并
+// 在 SPA 路由变化（不触发 onPageFinished）时重算，加上 !important 后前端重新渲染
+// 节点也不会丢。
+private fun viewportFixJs(): String {
+    return """
+        (function(){
+          var apply = function(){
+            var h = window.innerHeight || document.documentElement.clientHeight || 0;
+            if(!h) return;
+            var de = document.documentElement;
+            de.style.setProperty('--ol-vh', h + 'px');
+            de.style.height = h + 'px';
+            if(document.body) document.body.style.height = '100%';
+            var root = document.getElementById('root');
+            if(root){ root.style.height = '100%'; root.style.minHeight = '100%'; }
+            var css = 'html{height:var(--ol-vh)!important}'
+              + 'body,#root{height:100%!important;min-height:100%!important}'
+              // 抽屉/弹窗的容器本身是 fixed + 100vh，遮罩和内容全靠它撑高
+              + '.hope-drawer__overlay,.hope-drawer__content-container,.hope-modal__overlay,.hope-modal__content-container{height:var(--ol-vh)!important}'
+              // 内容区 flex:1 需要容器有确定高度，100% 相对上面那个 fixed 容器取高
+              + '.hope-drawer__content{height:100%!important;max-height:100%!important}';
+            var p = location.pathname;
+            if(p.indexOf('/@login') === 0){
+              // 登录页靠 Center 垂直居中，必须撑满一屏
+              css += '.hope-center:has(input){height:100%!important;min-height:100%!important}';
+            } else if(p.indexOf('/@manage') === 0){
+              // 管理后台：Header(64px) + Flex(calc(100vh - 64px))，vh 失效后内容区塌成 0
+              css += '#root>div:first-child{height:100%!important;min-height:100%!important}'
+                + '#root>div:first-child>div>div{height:100%!important}'
+                + '#root>div:first-child>div>div>div{height:100%!important}';
+            } else {
+              // /zb/ 等页面里的居中容器同样依赖 html 高度链
+              css += '.hope-center{height:100%!important;min-height:100%!important}';
+            }
+            var id = 'openlist-android-layout-fix';
+            var s = document.getElementById(id);
+            if(!s){
+              s = document.createElement('style');
+              s.id = id;
+              (document.head || document.documentElement).appendChild(s);
+            }
+            if(s.textContent !== css) s.textContent = css;
+          };
+          if(!window.__olViewportFix){
+            window.__olViewportFix = apply;
+            // 前端是 SPA，登录/切页不会触发 onPageFinished，这里补上路由变化的重算
+            var later = function(){
+              setTimeout(apply, 60);
+              setTimeout(apply, 320);
+            };
+            ['pushState', 'replaceState'].forEach(function(name){
+              var orig = history[name];
+              history[name] = function(){
+                var ret = orig.apply(this, arguments);
+                later();
+                return ret;
+              };
+            });
+            window.addEventListener('popstate', later);
+            window.addEventListener('hashchange', later);
+            // 旋转屏幕、软键盘弹出后视口高度会变
+            window.addEventListener('resize', apply);
+          }
+          apply();
+        })();
+    """.trimIndent()
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 沉浸模式：隐藏系统状态栏和导航栏
-        // 这样 WebView 的 100vh = 实际可用高度，和手机浏览器一致
+        // 沉浸模式：隐藏系统状态栏和导航栏，让 WebView 铺满整屏
+        // （WebView 的 100vh 并不可信，见 viewportFixJs 的说明）
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -410,69 +483,7 @@ fun OpenListWebView(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
-                            // WebView 和手机浏览器的关键差异：
-                            // 手机浏览器会自动设置 html 高度 = 视口高度
-                            // WebView 的 html 高度默认为 0，导致 height:100% 无法继承
-                            // 后端管理页（/@login、/@manage）用 CSS !important 固定整条高度链；
-                            // 不能只写一次内联 px，React 重新渲染节点后内联样式会丢。
-                            if (url?.contains("/@") == true) {
-                                view?.evaluateJavascript("""
-                                    (function(){
-                                        // WebView 下 html/body 没有默认高度，必须用 px 显式撑开；
-                                        // 子容器和 .hope-center 的高度用 !important CSS 固定，
-                                        // 这样 React 重新渲染替换节点后仍然生效。
-                                        var h = window.innerHeight;
-                                        document.documentElement.style.height = h + 'px';
-                                        document.body.style.height = '100%';
-                                        var root = document.getElementById('root');
-                                        if(root){
-                                            root.style.height = '100%';
-                                            root.style.minHeight = '100%';
-                                        }
-                                        var id = 'openlist-android-layout-fix';
-                                        var s = document.getElementById(id);
-                                        if(!s){
-                                            s = document.createElement('style');
-                                            s.id = id;
-                                            (document.head || document.documentElement).appendChild(s);
-                                        }
-                                        s.textContent = (function(){
-                                            var css = '#root>div:first-child{height:100%!important;min-height:100%!important}';
-                                            if(location.pathname.indexOf('/@login') === 0){
-                                                css += '.hope-center:has(input){height:100%!important;min-height:100%!important}';
-                                            } else {
-                                                css += '#root>div:first-child>div>div{height:100%!important}';
-                                                css += '#root>div:first-child>div>div>div{height:100%!important}';
-                                                // WebView 里 100vh/100dvh 会被算成 0（innerHeight 正常，但 vh 单位失效），
-                                                // 管理后台左侧抽屉的遮罩和内容都依赖 100vh，会塌成 0 高只剩标题条。
-                                                // 抽屉容器本身是 fixed + 100vh，用 100% 相对它取高即可绕开 vh。
-                                                css += '.hope-drawer__overlay{height:100%!important}';
-                                                css += '.hope-drawer__content{height:100%!important;max-height:100%!important}';
-                                            }
-                                            return css;
-                                        })();
-                                    })();
-                                """.trimIndent(), null)
-                            } else {
-                                // /zb/ 用 px 对齐实际视口高度，保持原有行为
-                                view?.evaluateJavascript("""
-                                    (function(){
-                                        var h = window.innerHeight;
-                                        document.documentElement.style.height = h + 'px';
-                                        document.body.style.height = '100%';
-                                        var root = document.getElementById('root');
-                                        if(root){
-                                            root.style.height = '100%';
-                                            root.style.minHeight = '100%';
-                                        }
-                                        var center = document.querySelector('.hope-center');
-                                        if(center){
-                                            center.style.height = '100%';
-                                            center.style.minHeight = '100%';
-                                        }
-                                    })();
-                                """.trimIndent(), null)
-                            }
+                            view?.evaluateJavascript(viewportFixJs(), null)
                             if (loadState == LoadState.LOADING) {
                                 loadState = LoadState.LOADED
                                 retryCount = 0
