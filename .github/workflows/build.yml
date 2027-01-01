@@ -113,7 +113,7 @@ jobs:
           retention-days: 30
 
       - name: Upload Debug APK to SFTP Server
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         uses: weijia/action-upload-sftp@master
         with:
           sftp-host: ${{ secrets.SFTP_HOST }}
@@ -124,7 +124,7 @@ jobs:
           remote-path: /home/github/apps/OpenList-Android/app-debug-${{ github.run_number }}.apk
 
       - name: Upload Release APK to SFTP Server
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         uses: weijia/action-upload-sftp@master
         with:
           sftp-host: ${{ secrets.SFTP_HOST }}
