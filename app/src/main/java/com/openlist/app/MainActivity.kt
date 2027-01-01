@@ -124,10 +124,10 @@ private fun viewportFixJs(): String {
               css += '#root>div:first-child{height:100%!important;min-height:100%!important}'
                 + '#root>div:first-child>div>div{height:100%!important}'
                 + '#root>div:first-child>div>div>div{height:100%!important}';
-            } else {
-              // /zb/ 等页面里的居中容器同样依赖 html 高度链
-              css += '.hope-center{height:100%!important;min-height:100%!important}';
             }
+            // 首页（/、/@s/…）不能给 .hope-center 加高度：首页页头本身就是 .hope-center
+            // 的 Center（logo + 工具按钮），一旦 height:100% 就会被撑成一整屏空白，
+            // 文件名和列表都被挤到下面。首页是普通文档流，本来就靠页面滚动。
             var id = 'openlist-android-layout-fix';
             var s = document.getElementById(id);
             if(!s){
